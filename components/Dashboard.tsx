@@ -2,6 +2,7 @@
 /**
  * Main Dashboard – AI Mine Roof Collapse Prediction System
  * Polls /api/sensor every N ms, maintains history, fires alerts.
+ * Updated: Gas monitoring, emergency panel, research-backed thresholds
  * Author: TeXmin
  */
 
@@ -10,14 +11,16 @@ import SensorGauge       from "./SensorGauge";
 import RiskMeter         from "./RiskMeter";
 import TrendChart        from "./TrendChart";
 import AlertLog          from "./AlertLog";
-import MineMap           from "./MineMap";
+import DigitalTwinBlueprint from "./DigitalTwinBlueprint";
 import ProbBar           from "./ProbBar";
 import FeatureImportance from "./FeatureImportance";
 import WhatIfPanel       from "./WhatIfPanel";
 import StatusBar         from "./StatusBar";
+import EmergencyPanel    from "./EmergencyPanel";
+import ExplainabilityCard from "./ExplainabilityCard";
 import {
   Play, Square, Radio, BarChart2, Cpu, TrendingUp,
-  Sliders, Clock, Table2, ChevronDown, ChevronRight,
+  Sliders, Clock, Table2, ChevronDown, ChevronRight, LayoutDashboard, Map, Wind,
 } from "lucide-react";
 
 import type {
@@ -37,27 +40,31 @@ const SCENARIO_LABELS: Record<ScenarioMode, string> = {
 const MAX_HIST   = 80;    // history points per sensor
 const POLL_MS    = 1500;  // default refresh interval
 
+// Research-backed thresholds (DGMS / CMR 2017 / CMRI)
 const GAUGE_CONFIGS = [
-  { key: "vibrationAmplitude" as const, label: "Vibration",       unit: "mm/s", max: 48,  warn: 8,   critical: 16  },
-  { key: "stressLevel"        as const, label: "Rock Stress",      unit: "MPa",  max: 120, warn: 35,  critical: 65  },
-  { key: "displacement"       as const, label: "Displacement",     unit: "mm",   max: 50,  warn: 8,   critical: 18  },
-  { key: "acousticEmission"   as const, label: "Acoustic Emission",unit: "cnt",  max: 350, warn: 60,  critical: 140 },
-  { key: "supportLoad"        as const, label: "Support Load",     unit: "kN",   max: 200, warn: 80,  critical: 120 },
-  { key: "temperature"        as const, label: "Temperature",      unit: "°C",   max: 60,  warn: 37,  critical: 45  },
-  { key: "humidity"           as const, label: "Humidity",         unit: "%",    max: 100, warn: 78,  critical: 90  },
+  { key: "vibrationAmplitude" as const, label: "Vibration PPV",     unit: "mm/s",    max: 50,   warn: 5,    critical: 12.5  },
+  { key: "stressLevel"        as const, label: "Rock Stress",       unit: "MPa",     max: 120,  warn: 25,   critical: 50    },
+  { key: "displacement"       as const, label: "Roof Convergence",  unit: "mm",      max: 75,   warn: 10,   critical: 25    },
+  { key: "acousticEmission"   as const, label: "Acoustic Emission", unit: "cnt/10s", max: 500,  warn: 50,   critical: 150   },
+  { key: "supportLoad"        as const, label: "Support Load",      unit: "kN",      max: 300,  warn: 100,  critical: 180   },
+  { key: "temperature"        as const, label: "Temperature",       unit: "°C",      max: 55,   warn: 30,   critical: 33.5  },
+  { key: "humidity"           as const, label: "Humidity",          unit: "%",       max: 100,  warn: 75,   critical: 85    },
+  { key: "methane"            as const, label: "Methane CH₄",       unit: "% vol",   max: 5,    warn: 0.5,  critical: 1.0   },
+  { key: "co"                 as const, label: "Carbon Monoxide",   unit: "ppm",     max: 100,  warn: 10,   critical: 25    },
 ];
 
 const TREND_CONFIGS = [
-  { key: "vibrationAmplitude" as const, label: "Vibration (mm/s)", warn: 8,  critical: 16,  unit: "mm/s" },
-  { key: "stressLevel"        as const, label: "Stress (MPa)",     warn: 35, critical: 65,  unit: "MPa"  },
-  { key: "displacement"       as const, label: "Displacement (mm)",warn: 8,  critical: 18,  unit: "mm"   },
-  { key: "riskScore"          as const, label: "Risk Score (%)",   warn: 35, critical: 65,  unit: "%"    },
+  { key: "vibrationAmplitude" as const, label: "Vibration (mm/s)", warn: 5,  critical: 12.5, unit: "mm/s" },
+  { key: "stressLevel"        as const, label: "Stress (MPa)",     warn: 25, critical: 50,   unit: "MPa"  },
+  { key: "displacement"       as const, label: "Convergence (mm)", warn: 10, critical: 25,   unit: "mm"   },
+  { key: "riskScore"          as const, label: "Risk Score (%)",   warn: 35, critical: 65,   unit: "%"    },
 ];
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type HistoryMap  = Record<string, HistoryPoint[]>;
 type ScenarioMap = Record<string, ScenarioMode>;
 type LastLabelMap= Record<string, number>;
+type ViewTab = "dashboard" | "digital-twin";
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 export default function Dashboard() {
@@ -69,8 +76,20 @@ export default function Dashboard() {
   const [running,      setRunning]      = useState(true);
   const [intervalMs,   setIntervalMs]   = useState(POLL_MS);
   const [tick,         setTick]         = useState(0);
+  const [activeTab,    setActiveTab]    = useState<ViewTab>("dashboard");
   const lastLabels = useRef<LastLabelMap>({});
   const timerRef   = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Ensure simulator always starts from a clean NORMAL baseline on dashboard load.
+  useEffect(() => {
+    void fetch("/api/sensor", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resetAll: true }),
+    }).catch(() => {
+      // Ignore reset failures and rely on regular polling retries.
+    });
+  }, []);
 
   // ── Fetch one tick of data ─────────────────────────────────────────────────
   const fetchData = useCallback(async () => {
@@ -96,6 +115,9 @@ export default function Dashboard() {
             supportLoad:       s.supportLoad,
             temperature:       s.temperature,
             humidity:          s.humidity,
+            methane:           s.methane ?? 0,
+            co:                s.co ?? 0,
+            displacementRate:  s.displacementRate ?? 0,
             riskScore:         s.riskScore,
             label:             s.label,
           };
@@ -118,6 +140,8 @@ export default function Dashboard() {
               icon:      s.icon,
               message:   s.recommendation,
               riskScore: s.riskScore,
+              gasAlert:  (s.methane ?? 0) >= 0.5 || (s.co ?? 0) >= 10,
+              overrideReason: s.overrideReason,
             };
             setAlerts((prev) => [entry, ...prev].slice(0, 40));
           }
@@ -143,7 +167,7 @@ export default function Dashboard() {
   // ── Set scenario ───────────────────────────────────────────────────────────
   const changeScenario = async (sensorId: string, scenario: ScenarioMode) => {
     setScenarios((prev) => ({ ...prev, [sensorId]: scenario }));
-    await fetch("/api/scenario", {
+    await fetch("/api/sensor", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sensorId, scenario }),
@@ -153,7 +177,8 @@ export default function Dashboard() {
   // ── Derived values for selected sensor ────────────────────────────────────
   const selected = snapshots.find((s) => s.sensorId === selectedSid) ?? snapshots[0];
   const hist     = history[selectedSid] ?? [];
-  const sensorIds= snapshots.length ? snapshots.map((s) => s.sensorId) : ["S-01","S-02","S-03","S-04","S-05"];
+  const sensorIds= snapshots.length ? snapshots.map((s) => s.sensorId) : ["S-01","S-02","S-03","S-04","S-05","G-01","G-02"];
+  const hasGasAlert = snapshots.some(s => (s.methane ?? 0) >= 0.5 || (s.co ?? 0) >= 10);
 
   const alertBannerCss: Record<number, string> = {
     0: "alert-safe", 1: "alert-warning", 2: "alert-critical",
@@ -164,13 +189,13 @@ export default function Dashboard() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <div className="flex min-h-screen" style={{ background: "#0d1117" }}>
+    <div className="flex min-h-screen flex-col lg:flex-row" style={{ background: "#0d1117" }}>
 
       {/* ── Sidebar ──────────────────────────────────────────────────── */}
       <aside
         className="flex flex-col gap-4 p-4 border-r"
         style={{
-          width: 228, minWidth: 228, background: "#060d1a",
+          width: "100%", maxWidth: 228, background: "#060d1a",
           borderColor: "#1e293b", overflowY: "auto",
         }}
       >
@@ -178,14 +203,14 @@ export default function Dashboard() {
         <div style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 4 }}>
           <div style={{
             width: 34, height: 34, borderRadius: 10,
-            background: "linear-gradient(135deg,#1d4ed8,#7c3aed)",
+            background: "linear-gradient(135deg,#0891b2,#0f766e)",
             display: "flex", alignItems: "center", justifyContent: "center",
           }}>
             <Radio size={16} color="#fff" />
           </div>
           <div>
             <p style={{ fontWeight: 800, fontSize: "0.9rem", color: "#e2e8f0" }}>Mine Roof AI</p>
-            <p style={{ fontSize: "0.65rem", color: "#475569" }}>TeXmin · India</p>
+            <p style={{ fontSize: "0.65rem", color: "#475569" }}>TeXmin · WCL Saoner</p>
           </div>
         </div>
 
@@ -244,15 +269,18 @@ export default function Dashboard() {
         {/* Scenario selectors */}
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 10 }}>
-            <Sliders size={10} color="#8b5cf6" />
+            <Sliders size={10} color="#14b8a6" />
             <span style={{
-              fontSize: "0.66rem", color: "#8b5cf6",
+              fontSize: "0.66rem", color: "#14b8a6",
               fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em",
             }}>Scenario Simulator</span>
           </div>
           {sensorIds.map((sid) => (
             <div key={sid} style={{ marginBottom: 10 }}>
-              <p style={{ fontSize: "0.68rem", color: "#94a3b8", marginBottom: 4 }}>{sid}</p>
+              <p style={{ fontSize: "0.68rem", color: "#94a3b8", marginBottom: 4 }}>
+                {sid.startsWith("G-") && <Wind size={9} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 3 }} />}
+                {sid}
+              </p>
               <select
                 value={scenarios[sid] ?? "NORMAL"}
                 onChange={(e) => changeScenario(sid, e.target.value as ScenarioMode)}
@@ -287,16 +315,17 @@ export default function Dashboard() {
           <div style={{
             marginTop: 6, padding: "6px 8px",
             background: "#0f172a", borderRadius: 6,
-            borderLeft: "3px solid #1e293b",
-            lineHeight: 1.6, color: "#334155",
+            borderLeft: "3px solid #166534",
+            lineHeight: 1.6, color: "#4ade80",
+            fontSize: "0.6rem",
           }}>
-            DGMS India Strata<br />Monitoring Guidelines
+            DGMS India Strata<br />Monitoring Guidelines<br />CMR 2017 Compliant
           </div>
         </div>
       </aside>
 
       {/* ── Main content ─────────────────────────────────────────────── */}
-      <main className="flex-1 flex flex-col gap-4 p-4" style={{ overflowY: "auto", minWidth: 0 }}>
+      <main className="flex-1 flex flex-col gap-4 p-3 lg:p-4" style={{ overflowY: "auto", minWidth: 0 }}>
 
         {/* Status bar */}
         <StatusBar
@@ -305,7 +334,11 @@ export default function Dashboard() {
           criticalAlerts={alerts.filter(a => a.label === 2).length}
           worstRisk={snapshots.reduce((m, s) => Math.max(m, s.riskScore), 0)}
           worstRiskColor={snapshots.find(s => s.riskScore === Math.max(...snapshots.map(x => x.riskScore)))?.color ?? "#22c55e"}
+          gasAlert={hasGasAlert}
         />
+
+        {/* Emergency Panel — shows when critical */}
+        <EmergencyPanel snapshots={snapshots} />
 
         {/* Header */}
         <div>
@@ -313,9 +346,42 @@ export default function Dashboard() {
             AI-Based Mine Roof Collapse Prediction System
           </h1>
           <p style={{ color: "#475569", fontSize: "0.78rem", marginTop: 2 }}>
-            Real-Time IoT Sensor Monitoring · Underground Coal Mines, India · TeXmin
+            Real-Time IoT Sensor Monitoring · Saoner Mine No.1, WCL Nagpur · TeXmin · DGMS Compliant
           </p>
         </div>
+
+        {/* Navigation tabs */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <button
+            onClick={() => setActiveTab("dashboard")}
+            style={{
+              display: "flex", alignItems: "center", gap: 6,
+              borderRadius: 999, padding: "7px 12px",
+              border: `1px solid ${activeTab === "dashboard" ? "#22d3ee" : "#1e293b"}`,
+              background: activeTab === "dashboard" ? "#0b2635" : "#0f172a",
+              color: activeTab === "dashboard" ? "#22d3ee" : "#7f95ad",
+              fontSize: "0.74rem", fontWeight: 700, cursor: "pointer",
+            }}
+          >
+            <LayoutDashboard size={13} /> Dashboard
+          </button>
+          <button
+            onClick={() => setActiveTab("digital-twin")}
+            style={{
+              display: "flex", alignItems: "center", gap: 6,
+              borderRadius: 999, padding: "7px 12px",
+              border: `1px solid ${activeTab === "digital-twin" ? "#22d3ee" : "#1e293b"}`,
+              background: activeTab === "digital-twin" ? "#0b2635" : "#0f172a",
+              color: activeTab === "digital-twin" ? "#22d3ee" : "#7f95ad",
+              fontSize: "0.74rem", fontWeight: 700, cursor: "pointer",
+            }}
+          >
+            <Map size={13} /> Digital Twin
+          </button>
+        </div>
+
+        {activeTab === "dashboard" ? (
+          <>
 
         {/* Sensor selector */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -326,6 +392,7 @@ export default function Dashboard() {
           {sensorIds.map((sid) => {
             const s   = snapshots.find((x) => x.sensorId === sid);
             const clr = s?.color ?? "#475569";
+            const isGas = sid.startsWith("G-");
             return (
               <button
                 key={sid}
@@ -339,6 +406,7 @@ export default function Dashboard() {
                   transition: "all 0.2s",
                 }}
               >
+                {isGas && <Wind size={10} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 3 }} />}
                 {sid}
               </button>
             );
@@ -355,6 +423,12 @@ export default function Dashboard() {
               <span style={{ color: "#94a3b8", fontSize: "0.82rem", flex: 1 }}>
                 {selected.recommendation}
               </span>
+              {selected.safetyOverride && (
+                <span style={{
+                  background: "#7f1d1d", padding: "2px 8px", borderRadius: 99,
+                  fontSize: "0.62rem", color: "#fca5a5", fontWeight: 700,
+                }}>🛡️ OVERRIDE</span>
+              )}
               <span style={{ color: alertBannerClr[selected.label], fontWeight: 800, fontSize: "0.9rem" }}>
                 Risk {selected.riskScore}%
               </span>
@@ -362,8 +436,8 @@ export default function Dashboard() {
           </div>
         )}
 
-        {/* Row 1: Risk meter + Prob bar + Mine map */}
-        <div style={{ display: "grid", gridTemplateColumns: "200px 1fr 1fr", gap: 14 }}>
+        {/* Row 1: Risk meter + Prob bar + selected sensor detail */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 14 }}>
           {selected && (
             <RiskMeter
               riskScore={selected.riskScore}
@@ -373,7 +447,39 @@ export default function Dashboard() {
             />
           )}
           <div>{selected && <ProbBar probabilities={selected.probabilities} />}</div>
-          <MineMap snapshots={snapshots} />
+          <div className="card" style={{ minHeight: 170 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <span style={{ fontSize: "0.68rem", color: "#22d3ee", fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase" }}>
+                Selected Sensor Context
+              </span>
+              <button
+                onClick={() => setActiveTab("digital-twin")}
+                style={{
+                  border: "1px solid #1e3a5f",
+                  background: "#0b2438",
+                  color: "#7dd3fc",
+                  borderRadius: 999,
+                  fontSize: "0.66rem",
+                  padding: "3px 10px",
+                  cursor: "pointer",
+                }}
+              >
+                Open Twin
+              </button>
+            </div>
+            {selected ? (
+              <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "repeat(2,minmax(90px,1fr))", gap: 8 }}>
+                <MetricItem label="Location" value={selected.location.split("|")[0].trim()} color="#7dd3fc" />
+                <MetricItem label="State" value={selected.className} color={selected.color} />
+                <MetricItem label="Stress" value={`${selected.stressLevel} MPa`} color="#fcd34d" />
+                <MetricItem label="Convergence" value={`${selected.displacement} mm`} color="#fb7185" />
+                <MetricItem label="CH₄" value={`${selected.methane ?? 0}%`} color={(selected.methane ?? 0) >= 1.0 ? "#f43f5e" : "#22c55e"} />
+                <MetricItem label="Conv. Rate" value={`${selected.displacementRate ?? 0} mm/hr`} color={(selected.displacementRate ?? 0) >= 5 ? "#f43f5e" : "#22c55e"} />
+              </div>
+            ) : (
+              <div style={{ marginTop: 12, color: "#64748b", fontSize: "0.72rem" }}>Waiting for sensor stream...</div>
+            )}
+          </div>
         </div>
 
         {/* Row 2: Sensor gauges */}
@@ -409,7 +515,7 @@ export default function Dashboard() {
               fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em",
             }}>Historical Trends — {selectedSid}</span>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
             {TREND_CONFIGS.map((cfg) => (
               <TrendChart
                 key={cfg.key}
@@ -426,7 +532,7 @@ export default function Dashboard() {
         </div>
 
         {/* Row 4: All-sensor risk + Alert log */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))", gap: 14 }}>
           <div className="card">
             <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 8 }}>
               <BarChart2 size={11} color="#f43f5e" />
@@ -448,8 +554,13 @@ export default function Dashboard() {
           <AlertLog alerts={alerts} />
         </div>
 
-        {/* Row 5: Feature importance + What-If */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+        {/* Row 5: AI Explainability */}
+        {selected && (
+          <ExplainabilityCard snapshot={selected} />
+        )}
+
+        {/* Row 6: Feature importance + What-If */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))", gap: 14 }}>
           <FeatureImportance />
           <WhatIfPanel />
         </div>
@@ -462,11 +573,29 @@ export default function Dashboard() {
           textAlign: "center", color: "#1e293b",
           fontSize: "0.68rem", paddingTop: 8, paddingBottom: 16,
         }}>
-          Mine Roof Collapse Prediction · TeXmin · DGMS India Strata Monitoring Compliant ·
-          Next.js 14 · Deployed on Vercel
+          Mine Roof Collapse Prediction · TeXmin · DGMS India CMR 2017 Compliant ·
+          Saoner Mine No.1, WCL Nagpur · Next.js 14
         </div>
+          </>
+        ) : (
+          <DigitalTwinBlueprint
+            snapshots={snapshots}
+            historyBySensor={history}
+            selectedSid={selectedSid}
+            onSelect={setSelectedSid}
+          />
+        )}
 
       </main>
+    </div>
+  );
+}
+
+function MetricItem({ label, value, color }: { label: string; value: string; color: string }) {
+  return (
+    <div style={{ border: "1px solid #1e293b", borderRadius: 10, padding: "8px 10px", background: "#0a1628" }}>
+      <div style={{ fontSize: "0.6rem", color: "#64748b", letterSpacing: "0.06em", textTransform: "uppercase" }}>{label}</div>
+      <div style={{ fontSize: "0.74rem", fontWeight: 700, color, marginTop: 2 }}>{value}</div>
     </div>
   );
 }
@@ -493,7 +622,7 @@ function TableSection({ snapshots }: { snapshots: SensorSnapshot[] }) {
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.75rem" }}>
             <thead>
               <tr style={{ borderBottom: "1px solid #1e293b", color: "#475569" }}>
-                {["Sensor","Location","Status","Risk %","Vib","Stress","Disp","Acoustic","Load","Temp","Hum"].map((h) => (
+                {["Sensor","Location","Status","Risk %","Vib","Stress","Disp","AE","Load","Temp","Hum","CH₄","CO"].map((h) => (
                   <th key={h} style={{ padding: "6px 10px", textAlign: "left", fontWeight: 700 }}>{h}</th>
                 ))}
               </tr>
@@ -501,10 +630,13 @@ function TableSection({ snapshots }: { snapshots: SensorSnapshot[] }) {
             <tbody>
               {snapshots.map((s) => (
                 <tr key={s.sensorId} style={{ borderBottom: "1px solid #0f172a" }}>
-                  <td style={{ padding: "6px 10px", color: s.color, fontWeight: 700 }}>{s.sensorId}</td>
-                  <td style={{ padding: "6px 10px", color: "#475569" }}>{s.location}</td>
+                  <td style={{ padding: "6px 10px", color: s.color, fontWeight: 700 }}>
+                    {s.sensorId.startsWith("G-") ? "🔥 " : ""}{s.sensorId}
+                  </td>
+                  <td style={{ padding: "6px 10px", color: "#475569" }}>{s.location.split("|")[0].trim()}</td>
                   <td style={{ padding: "6px 10px" }}>
                     <span style={{ color: s.color, fontWeight: 700 }}>{s.className}</span>
+                    {s.safetyOverride && <span style={{ color: "#fca5a5", fontSize: "0.6rem", marginLeft: 4 }}>🛡️</span>}
                   </td>
                   <td style={{ padding: "6px 10px", color: s.color, fontWeight: 700 }}>{s.riskScore}%</td>
                   <td style={{ padding: "6px 10px", color: "#94a3b8" }}>{s.vibrationAmplitude}</td>
@@ -514,6 +646,8 @@ function TableSection({ snapshots }: { snapshots: SensorSnapshot[] }) {
                   <td style={{ padding: "6px 10px", color: "#94a3b8" }}>{s.supportLoad}</td>
                   <td style={{ padding: "6px 10px", color: "#94a3b8" }}>{s.temperature}</td>
                   <td style={{ padding: "6px 10px", color: "#94a3b8" }}>{s.humidity}%</td>
+                  <td style={{ padding: "6px 10px", color: (s.methane ?? 0) >= 1.0 ? "#f43f5e" : "#94a3b8", fontWeight: (s.methane ?? 0) >= 0.5 ? 700 : 400 }}>{s.methane ?? 0}%</td>
+                  <td style={{ padding: "6px 10px", color: (s.co ?? 0) >= 25 ? "#f43f5e" : "#94a3b8", fontWeight: (s.co ?? 0) >= 10 ? 700 : 400 }}>{s.co ?? 0}ppm</td>
                 </tr>
               ))}
             </tbody>

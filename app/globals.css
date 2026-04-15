@@ -3,24 +3,43 @@
 @tailwind utilities;
 
 :root {
-  --safe:   #00cc44;
-  --warn:   #ffaa00;
-  --crit:   #ff2222;
-  --bg:     #0d1117;
-  --card:   #1c2230;
-  --border: #30363d;
-  --accent: #1f6feb;
-  --text:   #e6edf3;
-  --muted:  #8b949e;
+  --safe: #2dd4bf;
+  --warn: #f59e0b;
+  --crit: #ef4444;
+  --gas:  #a855f7;
+  --bg: #040b14;
+  --bg2: #071423;
+  --card: #0f1b2d;
+  --card2: #0b1728;
+  --border: #1f3249;
+  --accent: #22d3ee;
+  --text: #d9f2ff;
+  --muted: #7c96b1;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
-  background: var(--bg);
+  background:
+    radial-gradient(60rem 60rem at 110% -10%, rgba(34, 211, 238, 0.12), transparent 55%),
+    radial-gradient(45rem 45rem at -15% 20%, rgba(16, 185, 129, 0.11), transparent 60%),
+    linear-gradient(160deg, var(--bg), var(--bg2));
   color: var(--text);
   min-height: 100vh;
-  font-family: 'Inter', sans-serif;
+  font-family: var(--font-display), "Segoe UI", sans-serif;
+}
+
+.app-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 36px 36px;
+  opacity: 0.18;
+  z-index: -1;
 }
 
 /* Scrollbar */
@@ -30,23 +49,109 @@ body {
 
 /* Card */
 .card {
-  background: var(--card);
+  background: linear-gradient(165deg, var(--card), var(--card2));
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 10px 24px rgba(2, 8, 20, 0.35);
 }
 
 /* Alert banners */
-.alert-safe     { background:#0a3d1f; border-left:5px solid var(--safe);  border-radius:8px; padding:12px 16px; }
-.alert-warning  { background:#3d2a00; border-left:5px solid var(--warn);  border-radius:8px; padding:12px 16px; }
-.alert-critical { background:#3d0000; border-left:5px solid var(--crit);  border-radius:8px; padding:12px 16px;
+.alert-safe     { background:#07261f; border-left:5px solid var(--safe);  border-radius:10px; padding:12px 16px; }
+.alert-warning  { background:#2a1e09; border-left:5px solid var(--warn);  border-radius:10px; padding:12px 16px; }
+.alert-critical { background:#300d10; border-left:5px solid var(--crit);  border-radius:10px; padding:12px 16px;
                   animation: blink 1.1s step-start infinite; }
 
+/* ── Animations ────────────────────────────────────────────── */
 @keyframes blink {
   0%, 100% { opacity: 1; }
   50%       { opacity: 0.65; }
 }
 
+@keyframes pulse-safe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(45, 212, 191, 0.4); }
+  50%      { box-shadow: 0 0 0 8px rgba(45, 212, 191, 0); }
+}
+
+@keyframes pulse-warn {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.4); }
+  50%      { box-shadow: 0 0 0 12px rgba(245, 158, 11, 0); }
+}
+
+@keyframes pulse-crit {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5); }
+  50%      { box-shadow: 0 0 0 16px rgba(239, 68, 68, 0); }
+}
+
+@keyframes pulse-gas {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(168, 85, 247, 0.4); }
+  50%      { box-shadow: 0 0 0 10px rgba(168, 85, 247, 0); }
+}
+
+@keyframes evacuate-flash {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.3; }
+}
+
+@keyframes dash-march {
+  0%    { stroke-dashoffset: 0; }
+  100%  { stroke-dashoffset: -30; }
+}
+
+/* Evacuation banner */
+.evacuation-banner {
+  animation: evacuate-flash 0.8s ease-in-out infinite;
+}
+
+/* Sensor dot animations */
+.sensor-dot-safe { animation: pulse-safe 2.5s infinite; }
+.sensor-dot-warn { animation: pulse-warn 1.5s infinite; }
+.sensor-dot-crit { animation: pulse-crit 0.8s infinite; }
+.sensor-dot-gas  { animation: pulse-gas 1.8s infinite; }
+
+/* Gas alert banner */
+.gas-alert {
+  background: linear-gradient(135deg, #1a0520, #2a0a2a);
+  border-left: 5px solid var(--gas);
+  border-radius: 10px;
+  padding: 12px 16px;
+  animation: blink 1.4s step-start infinite;
+}
+
+/* Override badge */
+.override-badge {
+  background: #7f1d1d;
+  color: #fca5a5;
+  font-size: 0.58rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 99px;
+  letter-spacing: 0.04em;
+}
+
 /* Gauge arc track */
 .gauge-track { fill: none; stroke: #1c2230; }
 .gauge-fill  { fill: none; stroke-linecap: round; transition: stroke-dashoffset 0.6s ease; }
+
+/* DGMS compliance badge */
+.dgms-badge {
+  background: #0f291a;
+  border: 1px solid #166534;
+  border-radius: 99px;
+  padding: 2px 10px;
+  color: #4ade80;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* Smooth transitions for sensor data updates */
+.sensor-value {
+  transition: color 0.3s ease, transform 0.2s ease;
+}
+
+/* Blueprint hover effect */
+.blueprint-sensor:hover {
+  filter: brightness(1.3);
+  cursor: pointer;
+}

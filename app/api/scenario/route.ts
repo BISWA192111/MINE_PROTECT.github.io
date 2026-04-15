@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
   const { sensorId, scenario } = body as { sensorId?: string; scenario?: string };
 
   if (!sensorId || !SENSOR_IDS.includes(sensorId)) {
-    return NextResponse.json({ error: "Invalid sensorId" }, { status: 400 });
+    return NextResponse.json({ error: `Invalid sensorId. Valid: ${SENSOR_IDS.join(", ")}` }, { status: 400 });
   }
   if (!scenario || !VALID_SCENARIOS.includes(scenario as ScenarioMode)) {
     return NextResponse.json(

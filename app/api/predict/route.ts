@@ -1,8 +1,9 @@
 /**
  * POST /api/predict
  * Body: { vibrationAmplitude, stressLevel, displacement,
- *         acousticEmission, supportLoad, temperature, humidity }
- * Returns: PredictionResult
+ *         acousticEmission, supportLoad, temperature, humidity,
+ *         methane, co }
+ * Returns: PredictionResult (with safety override info)
  * 
  * Used for manual "what-if" predictions from the frontend.
  */
@@ -31,6 +32,21 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const result = predict(body);
+  // Gas fields default to safe values if not provided
+  const input = {
+    vibrationAmplitude: body.vibrationAmplitude,
+    stressLevel:        body.stressLevel,
+    displacement:       body.displacement,
+    acousticEmission:   body.acousticEmission,
+    supportLoad:        body.supportLoad,
+    temperature:        body.temperature,
+    humidity:           body.humidity,
+    methane:            typeof body.methane === "number" ? body.methane : 0,
+    co:                 typeof body.co === "number" ? body.co : 0,
+    displacementRate:   typeof body.displacementRate === "number" ? body.displacementRate : undefined,
+    scenario:           typeof body.scenario === "string" ? body.scenario : undefined,
+  };
+
+  const result = predict(input);
   return NextResponse.json(result);
 }

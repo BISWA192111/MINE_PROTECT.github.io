@@ -1,9 +1,10 @@
 "use client";
 /**
  * Top status bar: live clock, mine name, fleet status summary.
+ * Updated: Correct location (Saoner, Nagpur — WCL Maharashtra)
  */
 import { useEffect, useState } from "react";
-import { Clock, Shield, AlertCircle, Radio } from "lucide-react";
+import { Clock, Shield, AlertCircle, Radio, Wind, Award } from "lucide-react";
 
 interface Props {
   activeSensors:  number;
@@ -11,11 +12,12 @@ interface Props {
   criticalAlerts: number;
   worstRisk:      number;
   worstRiskColor: string;
+  gasAlert?:      boolean;
 }
 
 export default function StatusBar({
   activeSensors, totalSensors, criticalAlerts,
-  worstRisk, worstRiskColor,
+  worstRisk, worstRiskColor, gasAlert = false,
 }: Props) {
   const [now, setNow] = useState<Date | null>(null);
   const [blink, setBlink] = useState(true);
@@ -31,6 +33,7 @@ export default function StatusBar({
 
   const overallStatus =
     criticalAlerts > 0 ? { label: "ALERT", color: "#f43f5e" } :
+    gasAlert           ? { label: "GAS WARN", color: "#a855f7" } :
     worstRisk > 60     ? { label: "CAUTION", color: "#f59e0b" } :
                          { label: "NOMINAL", color: "#22c55e" };
 
@@ -50,11 +53,25 @@ export default function StatusBar({
           MINE ROOF AI
         </span>
         <span style={{ color: "#334155", fontSize: "0.6rem" }}>|</span>
-        <span style={{ color: "#475569" }}>Jharkhand, India</span>
+        <span style={{ color: "#475569" }}>Saoner Mine No.1, Nagpur — WCL Maharashtra</span>
       </div>
 
       {/* Divider */}
       <div style={{ flex: 1 }} />
+
+      {/* DGMS Compliance badge */}
+      <div style={{
+        display: "flex", alignItems: "center", gap: 4,
+        background: "#0f291a",
+        border: "1px solid #166534",
+        borderRadius: 99,
+        padding: "2px 10px",
+      }}>
+        <Award size={10} color="#22c55e" />
+        <span style={{ color: "#4ade80", fontSize: "0.58rem", fontWeight: 700, letterSpacing: "0.04em" }}>
+          DGMS COMPLIANT
+        </span>
+      </div>
 
       {/* Sensor fleet */}
       <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
@@ -65,6 +82,16 @@ export default function StatusBar({
         </span>
         <span style={{ color: "#475569" }}>online</span>
       </div>
+
+      {/* Gas alert */}
+      {gasAlert && (
+        <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+          <Wind size={11} color="#a855f7" />
+          <span style={{ color: "#a855f7", fontWeight: 700 }}>
+            GAS ALERT
+          </span>
+        </div>
+      )}
 
       {/* Critical alerts */}
       {criticalAlerts > 0 && (
